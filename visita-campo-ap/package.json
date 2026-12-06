@@ -1,0 +1,14 @@
+{
+  "name": "visita-campo-ap",
+  "version": "0.2.0",
+  "description": "Activity Provider \"Visita de Campo Guiada\" para a arquitetura Inven!RA (UC 22304 APdS, Universidade Aberta)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=18" },
+  "author": "José Ernesto Constantino Bule",
+  "license": "MIT",
+  "dependencies": { "express": "^4.19.2" }
+}
