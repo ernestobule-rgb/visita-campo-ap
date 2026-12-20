@@ -12,6 +12,7 @@ const {
   TratadorIdentificacao,
   TratadorConclusao
 } = require('./tratadoresRegisto');
+const { decorarSegundoConfiguracao } = require('./decoradoresRegisto');
 
 class ErroTipoRegisto extends ErroRegisto {
   constructor(tipo) {
@@ -54,8 +55,13 @@ class ProcessadorRegistos {
         continue;
       }
       try {
-        const tratador = this.criarTratador(registo.tipo);
-        const evento = tratador.tratar(registo, { participacao, armazemEvidencias: this.armazemEvidencias });
+        // Criação (Factory Method) e, num passo separado, as regras da configuração (Decorator).
+        const tratador = decorarSegundoConfiguracao(
+          registo.tipo, this.criarTratador(registo.tipo), participacao.config
+        );
+        const evento = tratador.tratar(registo, {
+          participacao, repositorio: this.repositorio, armazemEvidencias: this.armazemEvidencias
+        });
         this.repositorio.guardarRegisto(participacaoID, { id: registo.id, ...evento });
         this.motorAnalytics.publicarEvento(participacao, evento);
         confirmados.push(registo.id);

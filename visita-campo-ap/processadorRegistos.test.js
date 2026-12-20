@@ -70,7 +70,7 @@ test('os serviços da Inven!RA devolvem os analytics calculados a partir dos reg
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activityID: 'teste-1' })
     });
     const dados = await resp.json();
-    assert.deepStrictEqual(dados.map(d => d.inveniraStdID), ['1001', '1002']);
+    assert.deepStrictEqual(dados.map(d => d.inveniraStdID), ['1001', '1002', '1003']);
     const valores = Object.fromEntries(dados[0].quantAnalytics.map(q => [q.name, q.value]));
     assert.deepStrictEqual(valores, {
       'Acedeu às instruções': true,
@@ -88,6 +88,77 @@ test('os serviços da Inven!RA devolvem os analytics calculados a partir dos reg
     const relatorio = await fetch(dados[0].qualAnalytics[0].value);
     assert.strictEqual(relatorio.status, 200);
     assert.match(await relatorio.text(), /Observações \(6\)/);
+  } finally {
+    servidor.close();
+  }
+});
+
+// ---------- Padrão Decorator: regras da configuração à volta dos tratadores ----------
+const D = require('./decoradoresRegisto');
+
+test('a configuração decide que decoradores embrulham o tratador', () => {
+  const { processadorRegistos } = criarAplicacao();
+  const config = { num_minimo_observacoes: '5', exige_fotografia: 'true', lista_pragas: 'Ferrugem, Lagarta do funil' };
+  const conclusao = D.decorarSegundoConfiguracao('conclusao', processadorRegistos.criarTratador('conclusao'), config);
+  assert.ok(conclusao instanceof D.ExigirMinimoObservacoes);
+  assert.ok(conclusao.componente instanceof D.ExigirFotografias);
+  assert.ok(conclusao.componente.componente instanceof T.TratadorConclusao);
+  assert.ok(conclusao instanceof T.TratadorRegisto, 'o decorado continua a ser um TratadorRegisto');
+
+  const semRegras = processadorRegistos.criarTratador('conclusao');
+  assert.strictEqual(D.decorarSegundoConfiguracao('conclusao', semRegras, {}), semRegras);
+  const obs = processadorRegistos.criarTratador('observacao');
+  assert.strictEqual(D.decorarSegundoConfiguracao('observacao', obs, config), obs);
+});
+
+test('os decoradores recusam o que a configuração não permite e deixam passar o resto', () => {
+  const { processadorRegistos, repositorio } = criarAplicacao();
+  const p = repositorio.guardarParticipacao('A3', 9, {
+    num_minimo_observacoes: 2, exige_fotografia: true, lista_pragas: 'Ferrugem'
+  });
+  const obs = (id, m) => ({ id, tipo: 'observacao', momento: `2026-11-20T08:${m}:00Z`, dados: { sintomas: 's' } });
+  const foto = (id, m) => ({ id, tipo: 'fotografia', momento: `2026-11-20T08:${m}:30Z`,
+    dados: { foto: { conteudo: 'x' }, localizacao: { localidade: 'Boane' } } });
+  const concluir = id => ({ id, tipo: 'conclusao', momento: '2026-11-20T09:00:00Z', dados: { recomendacao: 'r' } });
+
+  let r = processadorRegistos.processarLote(p.id, [
+    obs('o1', 10), concluir('c1'),
+    { id: 'i1', tipo: 'identificacao', momento: '2026-11-20T08:20:00Z', dados: { praga: 'Gafanhoto' } }
+  ]);
+  assert.deepStrictEqual(r.rejeitados.map(x => x.id), ['c1', 'i1']);
+  assert.match(r.rejeitados[0].motivo, /mínimo é 2/);
+
+  r = processadorRegistos.processarLote(p.id, [obs('o2', 30), concluir('c2')]);
+  assert.match(r.rejeitados[0].motivo, /fotografias/, 'faltam fotografias');
+
+  r = processadorRegistos.processarLote(p.id, [foto('f1', 11), foto('f2', 31), concluir('c3'),
+    { id: 'i2', tipo: 'identificacao', momento: '2026-11-20T08:40:00Z', dados: { praga: 'ferrugem' } }]);
+  assert.deepStrictEqual(r.rejeitados, []);
+});
+
+test('sem a exigência de fotografias, a conclusão passa só com o mínimo', () => {
+  const { processadorRegistos, repositorio } = criarAplicacao();
+  const p = repositorio.guardarParticipacao('A4', 10, { num_minimo_observacoes: '1', exige_fotografia: 'false' });
+  const r = processadorRegistos.processarLote(p.id, [
+    { id: 'o1', tipo: 'observacao', momento: '2026-11-20T08:00:00Z', dados: { sintomas: 's' } },
+    { id: 'c1', tipo: 'conclusao', momento: '2026-11-20T08:30:00Z', dados: { recomendacao: 'r' } }
+  ]);
+  assert.deepStrictEqual(r.rejeitados, []);
+});
+
+test('o formando 1003 de exemplo mostra as regras nos analytics', async () => {
+  const { app } = criarAplicacao();
+  const servidor = app.listen(0);
+  const base = `http://localhost:${servidor.address().port}`;
+  try {
+    const dados = await (await fetch(`${base}/analytics-visita`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activityID: 'teste-3' })
+    })).json();
+    const f = dados.find(d => d.inveniraStdID === '1003');
+    const v = Object.fromEntries(f.quantAnalytics.map(q => [q.name, q.value]));
+    assert.strictEqual(v['Número de observações registadas'], 3);
+    assert.strictEqual(v['Identificação correta da praga'], false);
+    assert.strictEqual(v['Atividade concluída'], false);
   } finally {
     servidor.close();
   }
